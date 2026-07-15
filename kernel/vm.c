@@ -18,33 +18,56 @@ extern char trampoline[]; // trampoline.S
 /*
  * create a direct-map page table for the kernel.
  */
-void
-kvminit()
+static int
+kvmmapto(pagetable_t kpgtbl, uint64 va, uint64 pa, uint64 sz, int perm)
 {
-  kernel_pagetable = (pagetable_t) kalloc();
-  memset(kernel_pagetable, 0, PGSIZE);
+  return mappages(kpgtbl, va, sz, pa, perm);
+}
+
+pagetable_t
+kvmmake()
+{
+  pagetable_t kpgtbl = (pagetable_t) kalloc();
+  if(kpgtbl == 0)
+    return 0;
+  memset(kpgtbl, 0, PGSIZE);
 
   // uart registers
-  kvmmap(UART0, UART0, PGSIZE, PTE_R | PTE_W);
+  if(kvmmapto(kpgtbl, UART0, UART0, PGSIZE, PTE_R | PTE_W) < 0)
+    goto fail;
 
   // virtio mmio disk interface
-  kvmmap(VIRTIO0, VIRTIO0, PGSIZE, PTE_R | PTE_W);
-
-  // CLINT
-  kvmmap(CLINT, CLINT, 0x10000, PTE_R | PTE_W);
+  if(kvmmapto(kpgtbl, VIRTIO0, VIRTIO0, PGSIZE, PTE_R | PTE_W) < 0)
+    goto fail;
 
   // PLIC
-  kvmmap(PLIC, PLIC, 0x400000, PTE_R | PTE_W);
+  if(kvmmapto(kpgtbl, PLIC, PLIC, 0x400000, PTE_R | PTE_W) < 0)
+    goto fail;
 
   // map kernel text executable and read-only.
-  kvmmap(KERNBASE, KERNBASE, (uint64)etext-KERNBASE, PTE_R | PTE_X);
+  if(kvmmapto(kpgtbl, KERNBASE, KERNBASE, (uint64)etext-KERNBASE, PTE_R | PTE_X) < 0)
+    goto fail;
 
   // map kernel data and the physical RAM we'll make use of.
-  kvmmap((uint64)etext, (uint64)etext, PHYSTOP-(uint64)etext, PTE_R | PTE_W);
+  if(kvmmapto(kpgtbl, (uint64)etext, (uint64)etext, PHYSTOP-(uint64)etext, PTE_R | PTE_W) < 0)
+    goto fail;
 
   // map the trampoline for trap entry/exit to
   // the highest virtual address in the kernel.
-  kvmmap(TRAMPOLINE, (uint64)trampoline, PGSIZE, PTE_R | PTE_X);
+  if(kvmmapto(kpgtbl, TRAMPOLINE, (uint64)trampoline, PGSIZE, PTE_R | PTE_X) < 0)
+    goto fail;
+
+  return kpgtbl;
+
+fail:
+  kvmfree(kpgtbl);
+  return 0;
+}
+
+void
+kvminit()
+{
+  kernel_pagetable = kvmmake();
 }
 
 // Switch h/w page table register to the kernel's page table,
@@ -111,13 +134,82 @@ walkaddr(pagetable_t pagetable, uint64 va)
   return pa;
 }
 
+static void
+vmprintwalk(pagetable_t pagetable, int depth)
+{
+  for(int i = 0; i < 512; i++){
+    pte_t pte = pagetable[i];
+    if((pte & PTE_V) == 0)
+      continue;
+
+    for(int j = 0; j < depth; j++)
+      printf(" ..");
+    printf("%d: pte %p pa %p\n", i, pte, PTE2PA(pte));
+
+    if((pte & (PTE_R | PTE_W | PTE_X)) == 0)
+      vmprintwalk((pagetable_t)PTE2PA(pte), depth + 1);
+  }
+}
+
+void
+vmprint(pagetable_t pagetable)
+{
+  printf("page table %p\n", pagetable);
+  vmprintwalk(pagetable, 1);
+}
+
+static void
+kvmfreewalk(pagetable_t pagetable)
+{
+  for(int i = 0; i < 512; i++){
+    pte_t pte = pagetable[i];
+    if((pte & PTE_V) && (pte & (PTE_R | PTE_W | PTE_X)) == 0)
+      kvmfreewalk((pagetable_t)PTE2PA(pte));
+  }
+  kfree((void*)pagetable);
+}
+
+void
+kvmfree(pagetable_t pagetable)
+{
+  if(pagetable)
+    kvmfreewalk(pagetable);
+}
+
+int
+uvm2k(pagetable_t upagetable, pagetable_t kpagetable, uint64 oldsz, uint64 newsz)
+{
+  pte_t *pte;
+  uint64 a, pa;
+  uint flags;
+
+  if(newsz >= PLIC)
+    return -1;
+
+  oldsz = PGROUNDUP(oldsz);
+  for(a = oldsz; a < newsz; a += PGSIZE){
+    if((pte = walk(upagetable, a, 0)) == 0)
+      return -1;
+    if((*pte & PTE_V) == 0)
+      return -1;
+    pa = PTE2PA(*pte);
+    flags = PTE_FLAGS(*pte) & ~PTE_U;
+    if(mappages(kpagetable, a, PGSIZE, pa, flags) != 0){
+      if(a > oldsz)
+        uvmunmap(kpagetable, oldsz, (a - oldsz) / PGSIZE, 0);
+      return -1;
+    }
+  }
+  return 0;
+}
+
 // add a mapping to the kernel page table.
 // only used when booting.
 // does not flush TLB or enable paging.
 void
 kvmmap(uint64 va, uint64 pa, uint64 sz, int perm)
 {
-  if(mappages(kernel_pagetable, va, sz, pa, perm) != 0)
+  if(kvmmapto(kernel_pagetable, va, pa, sz, perm) < 0)
     panic("kvmmap");
 }
 
@@ -379,6 +471,9 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
 int
 copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
 {
+#ifdef LAB_PGTBL
+  return copyin_new(pagetable, dst, srcva, len);
+#else
   uint64 n, va0, pa0;
 
   while(len > 0){
@@ -396,6 +491,7 @@ copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
     srcva = va0 + PGSIZE;
   }
   return 0;
+#endif
 }
 
 // Copy a null-terminated string from user to kernel.
@@ -405,6 +501,9 @@ copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
 int
 copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
 {
+#ifdef LAB_PGTBL
+  return copyinstr_new(pagetable, dst, srcva, max);
+#else
   uint64 n, va0, pa0;
   int got_null = 0;
 
@@ -439,4 +538,5 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
   } else {
     return -1;
   }
+#endif
 }

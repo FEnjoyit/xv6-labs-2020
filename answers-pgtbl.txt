@@ -1,0 +1,16 @@
+1. The first printed page-table entries describe the three-level Sv39 walk.
+   A valid entry whose R/W/X bits are all zero points to the next lower-level
+   page-table page. A valid entry with at least one of R/W/X set is a leaf and
+   translates a virtual page to a physical page.
+
+2. In the initial user page table, the low virtual addresses map the init
+   program text, data, and stack pages. The high entries map the trampoline and
+   trapframe pages used by trap entry and return. The trampoline is executable
+   but not user-accessible, and the trapframe is readable/writable by the
+   kernel path that saves user registers.
+
+3. In the optimized copyin design, each process owns a kernel page table that
+   contains normal kernel mappings plus a mirror of that process's user pages.
+   The mirrored entries clear PTE_U, so supervisor code can dereference user
+   virtual addresses directly while user mode still uses the ordinary user page
+   table permissions.
