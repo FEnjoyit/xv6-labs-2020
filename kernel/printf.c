@@ -127,6 +127,19 @@ panic(char *s)
 }
 
 void
+backtrace(void)
+{
+  uint64 fp = r_fp();
+  uint64 top = PGROUNDUP(fp);
+
+  printf("backtrace:\n");
+  while(fp != 0 && fp < top && fp >= top - PGSIZE){
+    printf("%p\n", *(uint64 *)(fp - 8));
+    fp = *(uint64 *)(fp - 16);
+  }
+}
+
+void
 printfinit(void)
 {
   initlock(&pr.lock, "pr");

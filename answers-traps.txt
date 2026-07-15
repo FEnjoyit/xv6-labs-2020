@@ -1,0 +1,13 @@
+1. In call.asm, the arguments to printf are passed in a0 through a7 according
+   to the RISC-V calling convention. The compiler places the format string
+   address in a0, then the integer arguments in the following argument
+   registers before executing the call instruction.
+
+2. The return address register ra contains the instruction address to continue
+   at after a function call. A stack backtrace follows saved frame pointers;
+   each frame stores the previous frame pointer and the saved return address.
+
+3. For alarm handling, the kernel saves the interrupted trapframe, changes epc
+   to the user handler, and restores the saved trapframe in sigreturn. The
+   alarm_active flag prevents nested handler calls while a previous handler is
+   still running.

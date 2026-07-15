@@ -76,6 +76,16 @@ usertrap(void)
   if(p->killed)
     exit(-1);
 
+  if(which_dev == 2 && p->alarm_interval > 0){
+    p->alarm_ticks++;
+    if(p->alarm_ticks >= p->alarm_interval && p->alarm_active == 0){
+      p->alarm_ticks = 0;
+      p->alarm_active = 1;
+      p->alarm_trapframe = *(p->trapframe);
+      p->trapframe->epc = p->alarm_handler;
+    }
+  }
+
   // give up the CPU if this is a timer interrupt.
   if(which_dev == 2)
     yield();
@@ -166,6 +176,11 @@ clockintr()
   ticks++;
   wakeup(&ticks);
   release(&tickslock);
+
+  // ask for the next timer interrupt. this also clears
+  // the interrupt request. 1000000 is about a tenth
+  // of a second.
+  w_stimecmp(r_time() + 1000000);
 }
 
 // check if it's an external interrupt or software interrupt,
@@ -200,21 +215,11 @@ devintr()
       plic_complete(irq);
 
     return 1;
-  } else if(scause == 0x8000000000000001L){
-    // software interrupt from a machine-mode timer interrupt,
-    // forwarded by timervec in kernelvec.S.
-
-    if(cpuid() == 0){
-      clockintr();
-    }
-    
-    // acknowledge the software interrupt by clearing
-    // the SSIP bit in sip.
-    w_sip(r_sip() & ~2);
-
+  } else if(scause == 0x8000000000000005L){
+    // supervisor-mode timer interrupt.
+    clockintr();
     return 2;
   } else {
     return 0;
   }
 }
-
