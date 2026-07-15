@@ -68,6 +68,7 @@ OBJCOPY = $(TOOLPREFIX)objcopy
 OBJDUMP = $(TOOLPREFIX)objdump
 
 CFLAGS = -Wall -Werror -O -fno-omit-frame-pointer -ggdb
+CFLAGS += -Wno-infinite-recursion -Wno-unknown-attributes
 
 ifdef LAB
 LABUPPER = $(shell echo $(LAB) | tr a-z A-Z)
@@ -150,6 +151,11 @@ UPROGS=\
 	$U/_wc\
 	$U/_zombie\
 
+ifeq ($(LAB),syscall)
+UPROGS += \
+	$U/_trace\
+	$U/_sysinfotest
+endif
 
 
 ifeq ($(LAB),trap)
