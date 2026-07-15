@@ -1,6 +1,6 @@
 from __future__ import print_function
 
-import sys, os, re, time, socket, select, subprocess, errno, shutil, random, string
+import sys, os, re, time, socket, select, subprocess, errno, shutil, random, string, signal
 from subprocess import check_call, Popen
 from optparse import OptionParser
 
@@ -278,24 +278,13 @@ class QEMU(object):
     _GDBPORT = None
 
     def __init__(self, *make_args):
-        # Check that QEMU is not currently running
-        try:
-            GDBClient(self.get_gdb_port(), timeout=0).close()
-        except socket.error:
-            pass
-        else:
-            print("""\
-GDB stub found on port %d.
-QEMU appears to already be running.  Please exit it if possible or use
-'killall qemu' or 'killall qemu.real'.""" % self.get_gdb_port(), file=sys.stderr)
-            sys.exit(1)
-
         if options.verbose:
             show_command(("make",) + make_args)
         cmd = ("make", "-s", "--no-print-directory") + make_args
         self.proc = Popen(cmd, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT,
-                          stdin=subprocess.PIPE)
+                          stdin=subprocess.PIPE,
+                          preexec_fn=os.setsid)
         # Accumulated output as a string
         self.output = ""
         # Accumulated output as a bytearray
@@ -342,7 +331,10 @@ QEMU appears to already be running.  Please exit it if possible or use
 
     def kill(self):
         if self.proc:
-            self.proc.terminate()
+            try:
+                os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+            except OSError:
+                self.proc.terminate()
 
 class GDBClient(object):
     def __init__(self, port, timeout=15):
@@ -357,6 +349,8 @@ class GDBClient(object):
                 if time.time() >= start + timeout:
                     raise
         self.__buf = ""
+        self.__send("?")
+        self.__recv_packet(timeout=2)
 
     def fileno(self):
         if self.sock:
@@ -374,15 +368,53 @@ class GDBClient(object):
         self.__buf += data
 
         while True:
+            while self.__buf and self.__buf[0] in "+-":
+                self.__buf = self.__buf[1:]
             m = re.search(r"\$([^#]*)#[0-9a-zA-Z]{2}", self.__buf)
             if not m:
                 break
             pkt = m.group(1)
             self.__buf = self.__buf[m.end():]
+            self.sock.sendall(b"+")
 
             if pkt.startswith("T05"):
                 # Breakpoint
                 raise TerminateTest
+
+    def __recv_packet(self, timeout=1):
+        old_timeout = self.sock.gettimeout()
+        self.sock.settimeout(timeout)
+        try:
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                while self.__buf and self.__buf[0] in "+-":
+                    self.__buf = self.__buf[1:]
+                m = re.search(r"\$([^#]*)#[0-9a-zA-Z]{2}", self.__buf)
+                if m:
+                    pkt = m.group(1)
+                    self.__buf = self.__buf[m.end():]
+                    self.sock.sendall(b"+")
+                    return pkt
+                try:
+                    data = self.sock.recv(4096).decode("ascii", "replace")
+                except socket.timeout:
+                    return None
+                if data == "":
+                    return None
+                self.__buf += data
+                while True:
+                    while self.__buf and self.__buf[0] in "+-":
+                        self.__buf = self.__buf[1:]
+                    m = re.search(r"\$([^#]*)#[0-9a-zA-Z]{2}", self.__buf)
+                    if not m:
+                        break
+                    pkt = m.group(1)
+                    self.__buf = self.__buf[m.end():]
+                    self.sock.sendall(b"+")
+                    return pkt
+            return None
+        finally:
+            self.sock.settimeout(old_timeout)
 
     def __send(self, cmd):
         packet = "$%s#%02x" % (cmd, sum(map(ord, cmd)) % 256)
@@ -401,6 +433,7 @@ class GDBClient(object):
 
     def breakpoint(self, addr):
         self.__send("Z1,%x,1" % addr)
+        self.__recv_packet(timeout=2)
 
 
 ##################################################################
@@ -428,44 +461,54 @@ class Runner():
         def run_qemu_kw(target_base="qemu", make_args=[], timeout=30):
             return target_base, make_args, timeout
         target_base, make_args, timeout = run_qemu_kw(**kw)
+        needs_gdb = any(getattr(m, "needs_gdb", False)
+                        for m in self.__default_monitors + monitors)
+        use_gdb = needs_gdb and os.environ.get("XV6_GRADE_NO_GDB") != "1"
 
         # Start QEMU
         pre_make()
-        self.qemu = QEMU(target_base + "-gdb", *make_args)
+        self.qemu = QEMU(target_base + ("-gdb" if use_gdb else ""), *make_args)
         self.gdb = None
 
         try:
-            # Wait for QEMU to start or make to fail.  This will set
-            # self.gdb if QEMU starts.
-            self.qemu.on_output = [self.__monitor_start]
-            self.__react([self.qemu], timeout=90)
-            self.qemu.on_output = []
-            if self.gdb is None:
-                print("Failed to connect to QEMU; output:")
-                print(self.qemu.output)
-                sys.exit(1)
+            if use_gdb:
+                # Wait for QEMU to start or make to fail.  This will set
+                # self.gdb if QEMU starts.
+                self.qemu.on_output = [self.__monitor_start]
+                self.__react([self.qemu], timeout=90)
+                self.qemu.on_output = []
+                if self.gdb is None:
+                    print("Failed to connect to QEMU; output:")
+                    print(self.qemu.output)
+                    sys.exit(1)
             post_make()
 
-            # QEMU and GDB are up
-            self.reactors = [self.qemu, self.gdb]
+            # QEMU is up; GDB is optional for local WSL runs.
+            self.reactors = [self.qemu]
+            if self.gdb:
+                self.reactors.append(self.gdb)
 
             # Start monitoring
             for m in self.__default_monitors + monitors:
                 m(self)
 
             # Run and react
-            self.gdb.cont()
+            if self.gdb:
+                self.gdb.cont()
             self.__react(self.reactors, timeout)
         finally:
             # Shutdown QEMU
             try:
-                if self.gdb is None:
-                    sys.exit(1)
+                missing_gdb = use_gdb and self.gdb is None
                 self.qemu.kill()
-                self.__react(self.reactors, 5)
-                self.gdb.close()
+                reactors = getattr(self, "reactors", [self.qemu] + ([self.gdb] if self.gdb else []))
+                self.__react(reactors, 5)
+                if self.gdb:
+                    self.gdb.close()
                 self.qemu.wait()
-            except:
+                if missing_gdb:
+                    sys.exit(1)
+            except Exception:
                 print("""\
 Failed to shutdown QEMU.  You might need to 'killall qemu' or
 'killall qemu.real'.
@@ -473,9 +516,9 @@ Failed to shutdown QEMU.  You might need to 'killall qemu' or
                 raise
 
     def __monitor_start(self, output):
-        if b"\n" in output:
+        if b"Now run 'gdb'" in self.qemu.outbytes:
             try:
-                self.gdb = GDBClient(self.qemu.get_gdb_port(), timeout=2)
+                self.gdb = GDBClient(self.qemu.get_gdb_port(), timeout=15)
                 raise TerminateTest
             except socket.error:
                 pass
@@ -552,6 +595,8 @@ def stop_breakpoint(addr):
     a number or the name of a symbol."""
 
     def setup_breakpoint(runner):
+        if runner.gdb is None:
+            return
         if isinstance(addr, str):
             addrs = [int(sym[:16], 16) for sym in open("kernel/kernel.sym")
                      if sym[17:].strip() == addr]
@@ -559,6 +604,7 @@ def stop_breakpoint(addr):
             runner.gdb.breakpoint(addrs[0])
         else:
             runner.gdb.breakpoint(addr)
+    setup_breakpoint.needs_gdb = True
     return setup_breakpoint
 
 def call_on_line(regexp, callback):
