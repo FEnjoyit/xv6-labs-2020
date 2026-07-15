@@ -1,0 +1,5 @@
+1. uthread_switch.S saves the old user thread's return address, stack pointer, and callee-saved registers, then restores the same register set from the next runnable thread. thread_create initializes a new thread so that the first ret enters the requested function on that thread's private stack.
+
+2. The hash table loses keys when two pthreads update the same bucket concurrently. A single global lock fixes correctness but serializes all inserts, so the implementation uses one mutex per bucket. Threads that operate on different buckets can still run in parallel, while updates to the same linked list are protected.
+
+3. The barrier must let all participating threads finish the current round before any of them start the next round. The implementation records the round number seen by each arriving thread, waits on a condition variable until the last thread advances the round, and wakes all sleepers with a broadcast.
