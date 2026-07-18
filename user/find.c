@@ -9,6 +9,7 @@ fmtname(char *path)
   static char buf[DIRSIZ+1];
   char *p;
 
+  // 从路径末尾向前找最后一个 '/'，只保留文件或目录本身的名字。
   for(p = path + strlen(path); p >= path && *p != '/'; p--)
     ;
   p++;
@@ -31,6 +32,7 @@ find(char *path, char *target)
     return;
   }
 
+  // 先判断当前路径是普通文件还是目录，再决定匹配或递归。
   if(fstat(fd, &st) < 0){
     fprintf(2, "find: cannot stat %s\n", path);
     close(fd);
@@ -39,6 +41,7 @@ find(char *path, char *target)
 
   switch(st.type){
   case T_FILE:
+    // 普通文件只比较最后一级文件名，匹配时打印完整路径。
     if(strcmp(fmtname(path), target) == 0)
       printf("%s\n", path);
     break;
@@ -51,10 +54,12 @@ find(char *path, char *target)
     p = buf + strlen(buf);
     *p++ = '/';
     while(read(fd, &de, sizeof(de)) == sizeof(de)){
+      // 跳过空目录项和 "."、".."，避免无效递归和无限循环。
       if(de.inum == 0)
         continue;
       if(strcmp(de.name, ".") == 0 || strcmp(de.name, "..") == 0)
         continue;
+      // 把当前目录项拼到路径后面，再递归查找。
       memmove(p, de.name, DIRSIZ);
       p[DIRSIZ] = 0;
       find(buf, target);

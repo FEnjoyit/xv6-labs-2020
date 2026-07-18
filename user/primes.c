@@ -9,7 +9,9 @@ primepipe(int left[2])
   int n;
   int right[2];
 
+  // 当前进程只从左侧管道读取数据，先关闭不用的写端。
   close(left[1]);
+  // 管道中的第一个数就是当前阶段筛出的素数。
   if(read(left[0], &p, sizeof(p)) != sizeof(p)){
     close(left[0]);
     exit(0);
@@ -17,6 +19,7 @@ primepipe(int left[2])
 
   printf("prime %d\n", p);
 
+  // 右侧管道连接到下一层筛选进程。
   if(pipe(right) < 0){
     fprintf(2, "primes: pipe failed\n");
     exit(1);
@@ -29,11 +32,13 @@ primepipe(int left[2])
   }
 
   if(pid == 0){
+    // 子进程继续递归处理下一层管道。
     close(left[0]);
     primepipe(right);
     exit(0);
   }
 
+  // 父进程把不能被当前素数整除的数传给下一层。
   close(right[0]);
   while(read(left[0], &n, sizeof(n)) == sizeof(n)){
     if(n % p != 0)
@@ -70,6 +75,7 @@ main(int argc, char *argv[])
     exit(0);
   }
 
+  // 主进程负责产生 2 到 35 的初始整数流。
   close(p[0]);
   for(int i = 2; i <= 35; i++)
     write(p[1], &i, sizeof(i));
