@@ -49,11 +49,13 @@ sys_sbrk(void)
     return -1;
   addr = p->sz;
   if(n < 0){
+    // 缩小堆空间时仍然立即释放已经映射的页。
     if(growproc(n) < 0)
       return -1;
   } else {
     if(addr + n < addr)
       return -1;
+    // 正增长只扩大进程大小，实际物理页等到访问时再分配。
     p->sz = addr + n;
   }
   return addr;

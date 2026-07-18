@@ -66,6 +66,7 @@ usertrap(void)
 
     syscall();
   } else if(r_scause() == 13 || r_scause() == 15){
+    // 用户页读/写缺页时尝试懒分配，失败才杀死进程。
     if(lazyalloc(r_stval()) < 0)
       p->killed = 1;
   } else if((which_dev = devintr()) != 0){

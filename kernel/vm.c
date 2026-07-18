@@ -182,6 +182,7 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
     panic("uvmunmap: not aligned");
 
   for(a = va; a < va + npages*PGSIZE; a += PGSIZE){
+    // 懒分配下有些虚拟页本来就没有物理映射，取消映射时跳过即可。
     if((pte = walk(pagetable, a, 0)) == 0)
       continue;
     if((*pte & PTE_V) == 0)
@@ -316,6 +317,7 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   char *mem;
 
   for(i = 0; i < sz; i += PGSIZE){
+    // 父进程尚未实际分配的懒页，fork 时也不需要复制。
     if((pte = walk(old, i, 0)) == 0)
       continue;
     if((*pte & PTE_V) == 0)
@@ -344,6 +346,7 @@ lazyalloc(uint64 va)
   char *mem;
   pte_t *pte;
 
+  // 只能为当前进程声明过的用户地址分配物理页。
   if(p == 0 || va >= p->sz || va >= MAXVA)
     return -1;
 
@@ -352,6 +355,7 @@ lazyalloc(uint64 va)
   if(pte != 0 && (*pte & PTE_V) != 0)
     return (*pte & PTE_U) ? 0 : -1;
 
+  // 第一次访问该页时才真正分配并清零物理内存。
   mem = kalloc();
   if(mem == 0)
     return -1;
@@ -389,6 +393,7 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
     va0 = PGROUNDDOWN(dstva);
     pa0 = walkaddr(pagetable, va0);
     if(pa0 == 0){
+      // copyout 也可能先碰到懒页，需要补一次按需分配。
       if(lazyalloc(va0) < 0)
         return -1;
       pa0 = walkaddr(pagetable, va0);
@@ -419,6 +424,7 @@ copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
     va0 = PGROUNDDOWN(srcva);
     pa0 = walkaddr(pagetable, va0);
     if(pa0 == 0){
+      // 从用户缓冲区读取时同样支持尚未分配的懒页。
       if(lazyalloc(va0) < 0)
         return -1;
       pa0 = walkaddr(pagetable, va0);
@@ -451,6 +457,7 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
     va0 = PGROUNDDOWN(srcva);
     pa0 = walkaddr(pagetable, va0);
     if(pa0 == 0){
+      // 用户字符串跨到懒页时，先分配再继续拷贝。
       if(lazyalloc(va0) < 0)
         return -1;
       pa0 = walkaddr(pagetable, va0);
