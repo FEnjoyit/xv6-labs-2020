@@ -133,6 +133,7 @@ found:
   memset(&p->context, 0, sizeof(p->context));
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
+  // 新进程暂时没有任何 mmap 区域。
   memset(p->vmas, 0, sizeof(p->vmas));
 
   return p;
@@ -144,6 +145,7 @@ found:
 static void
 freeproc(struct proc *p)
 {
+  // 释放进程结构时关闭还保存在 VMA 中的文件引用。
   for(int i = 0; i < NVMA; i++){
     if(p->vmas[i].used){
       fileclose(p->vmas[i].file);
@@ -304,6 +306,7 @@ fork(void)
   np->cwd = idup(p->cwd);
   for(i = 0; i < NVMA; i++){
     if(p->vmas[i].used){
+      // fork 继承 VMA 元数据，并增加底层文件引用计数。
       np->vmas[i] = p->vmas[i];
       filedup(np->vmas[i].file);
     }
@@ -357,6 +360,7 @@ exit(int status)
   if(p == initproc)
     panic("init exiting");
 
+  // 退出时按 munmap 语义写回并解除所有 mmap 区域。
   for(int i = 0; i < NVMA; i++){
     if(p->vmas[i].used)
       vmaunmap(p, p->vmas[i].addr, p->vmas[i].len);

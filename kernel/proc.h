@@ -86,13 +86,13 @@ enum procstate { UNUSED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 #define MMAPBASE (1L << 36)
 
 struct vma {
-  int used;
-  uint64 addr;
-  uint64 len;
-  uint64 off;
-  int prot;
-  int flags;
-  struct file *file;
+  int used;                    // 槽位是否正在使用
+  uint64 addr;                 // 映射起始虚拟地址
+  uint64 len;                  // 映射长度
+  uint64 off;                  // 文件偏移
+  int prot;                    // PROT_READ/WRITE/EXEC 权限
+  int flags;                   // MAP_SHARED 或 MAP_PRIVATE
+  struct file *file;           // 被映射的文件
 };
 
 // Per-process state
@@ -115,6 +115,6 @@ struct proc {
   struct context context;      // swtch() here to run process
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
-  struct vma vmas[NVMA];       // memory-mapped files
+  struct vma vmas[NVMA];       // 进程的 mmap 区域表
   char name[16];               // Process name (debugging)
 };

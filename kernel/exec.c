@@ -108,6 +108,7 @@ exec(char *path, char **argv)
       last = s+1;
   safestrcpy(p->name, last, sizeof(p->name));
 
+  // exec 会替换整个用户地址空间，旧的 mmap 区域需要先解除。
   for(i = 0; i < NVMA; i++){
     if(p->vmas[i].used)
       vmaunmap(p, p->vmas[i].addr, p->vmas[i].len);

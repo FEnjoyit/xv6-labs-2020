@@ -58,6 +58,7 @@ vmaperm(int prot)
 {
   int perm = PTE_U;
 
+  // 把 mmap 的 PROT 标志转换成页表 PTE 权限。
   if(prot & PROT_READ)
     perm |= PTE_R;
   if(prot & PROT_WRITE)
@@ -71,6 +72,7 @@ vmaperm(int prot)
 static struct vma*
 findvma(struct proc *p, uint64 addr)
 {
+  // 在线性 VMA 表中查找包含 addr 的映射区。
   for(int i = 0; i < NVMA; i++){
     struct vma *v = &p->vmas[i];
     if(v->used && addr >= v->addr && addr < v->addr + v->len)
@@ -91,6 +93,7 @@ mmapfault(uint64 va, int scause)
   va0 = PGROUNDDOWN(va);
   if((v = findvma(p, va0)) == 0)
     return -1;
+  // 缺页类型必须和 VMA 允许的访问权限匹配。
   if(scause == 13 && (v->prot & PROT_READ) == 0)
     return -1;
   if(scause == 15 && (v->prot & PROT_WRITE) == 0)
@@ -100,6 +103,7 @@ mmapfault(uint64 va, int scause)
     return -1;
   memset(mem, 0, PGSIZE);
 
+  // mmap 采用按需调页：第一次访问时从文件读入一页内容。
   off = v->off + (va0 - v->addr);
   ilock(v->file->ip);
   readi(v->file->ip, 0, (uint64)mem, off, PGSIZE);
@@ -124,6 +128,7 @@ vmaunmap(struct proc *p, uint64 addr, uint64 len)
   len = PGROUNDUP(len);
   if((v = findvma(p, addr)) == 0 || addr + len > v->addr + v->len)
     return -1;
+  // 简化实现只支持从映射头部或尾部解除，不支持中间挖洞。
   if(addr != v->addr && addr + len != v->addr + v->len)
     return -1;
 
@@ -133,6 +138,7 @@ vmaunmap(struct proc *p, uint64 addr, uint64 len)
       continue;
 
     if((v->flags & MAP_SHARED) && (v->prot & PROT_WRITE)){
+      // MAP_SHARED 的已映射可写页在解除时写回文件。
       begin_op();
       ilock(v->file->ip);
       writei(v->file->ip, 1, a, v->off + (a - v->addr), PGSIZE);
@@ -146,10 +152,12 @@ vmaunmap(struct proc *p, uint64 addr, uint64 len)
     fileclose(v->file);
     memset(v, 0, sizeof(*v));
   } else if(addr == v->addr){
+    // 从头部 munmap 时，VMA 起点和文件偏移同步前移。
     v->addr += len;
     v->off += len;
     v->len -= len;
   } else {
+    // 从尾部 munmap 只需要缩短长度。
     v->len -= len;
   }
 
@@ -225,6 +233,7 @@ sys_mmap(void)
 
   if(addr != 0 || len == 0 || off % PGSIZE)
     return -1;
+  // 检查 mmap 参数、文件权限和共享/私有标志是否合法。
   if((flags & (MAP_SHARED | MAP_PRIVATE)) == 0 ||
      ((flags & MAP_SHARED) && (flags & MAP_PRIVATE)))
     return -1;
@@ -236,6 +245,7 @@ sys_mmap(void)
     return -1;
 
   len = PGROUNDUP(len);
+  // 选择当前 VMA 表中最高映射之后的位置作为新映射地址。
   for(int i = 0; i < NVMA; i++){
     if(p->vmas[i].used){
       uint64 end = p->vmas[i].addr + p->vmas[i].len;
@@ -256,6 +266,7 @@ sys_mmap(void)
   freevma->off = off;
   freevma->prot = prot;
   freevma->flags = flags;
+  // VMA 持有文件引用，直到 munmap/exit/freeproc 时释放。
   freevma->file = filedup(f);
 
   return mapaddr;

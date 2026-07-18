@@ -66,6 +66,7 @@ usertrap(void)
 
     syscall();
   } else if(r_scause() == 13 || r_scause() == 15){
+    // mmap 区域首次访问触发缺页，在这里从文件按需装入页面。
     if(mmapfault(r_stval(), r_scause()) < 0)
       p->killed = 1;
   } else if((which_dev = devintr()) != 0){
