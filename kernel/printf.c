@@ -129,11 +129,13 @@ panic(char *s)
 void
 backtrace(void)
 {
+  // RISC-V 帧指针指向当前栈帧，通过它可以一路找到调用者的返回地址。
   uint64 fp = r_fp();
   uint64 top = PGROUNDUP(fp);
 
   printf("backtrace:\n");
   while(fp != 0 && fp < top && fp >= top - PGSIZE){
+    // fp-8 保存返回地址，fp-16 保存上一层栈帧的帧指针。
     printf("%p\n", *(uint64 *)(fp - 8));
     fp = *(uint64 *)(fp - 16);
   }

@@ -76,11 +76,13 @@ usertrap(void)
   if(p->killed)
     exit(-1);
 
+  // 每次用户态定时器中断都推进 alarm 计数；handler 未重入时才触发。
   if(which_dev == 2 && p->alarm_interval > 0){
     p->alarm_ticks++;
     if(p->alarm_ticks >= p->alarm_interval && p->alarm_active == 0){
       p->alarm_ticks = 0;
       p->alarm_active = 1;
+      // 保存当前用户态现场，并把返回地址改到用户 handler。
       p->alarm_trapframe = *(p->trapframe);
       p->trapframe->epc = p->alarm_handler;
     }

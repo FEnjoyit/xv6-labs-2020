@@ -58,6 +58,7 @@ sys_sleep(void)
   int n;
   uint ticks0;
 
+  // 在 sleep 路径中调用，便于 bttest 观察内核调用栈。
   backtrace();
 
   if(argint(0, &n) < 0)
@@ -110,6 +111,7 @@ sys_sigalarm(void)
   if(argaddr(1, &handler) < 0)
     return -1;
 
+  // 保存用户设置的周期和 handler 地址，计数从 0 重新开始。
   p->alarm_interval = ticks;
   p->alarm_handler = handler;
   p->alarm_ticks = 0;
@@ -123,7 +125,9 @@ sys_sigreturn(void)
   struct proc *p = myproc();
   uint64 a0 = p->alarm_trapframe.a0;
 
+  // handler 返回时恢复被打断前的完整 trapframe。
   *(p->trapframe) = p->alarm_trapframe;
   p->alarm_active = 0;
+  // 返回原来的 a0，避免恢复 trapframe 后被系统调用返回值覆盖。
   return a0;
 }
