@@ -97,23 +97,28 @@ e1000_transmit(struct mbuf *m)
 {
   int tail;
   
+  // 描述符环由中断和发送路径共享，更新 tail 时需要持锁。
   acquire(&e1000_lock);
 
   tail = regs[E1000_TDT];
+  // DD 位为 0 说明该描述符还没有被网卡发送完成。
   if((tx_ring[tail].status & E1000_TXD_STAT_DD) == 0){
     release(&e1000_lock);
     return -1;
   }
 
+  // 复用描述符前释放上一次发送完成后留下的 mbuf。
   if(tx_mbufs[tail])
     mbuffree(tx_mbufs[tail]);
 
+  // 填好描述符后推进 TDT，通知网卡发送这一帧。
   tx_ring[tail].addr = (uint64)m->head;
   tx_ring[tail].length = m->len;
   tx_ring[tail].cmd = E1000_TXD_CMD_EOP | E1000_TXD_CMD_RS;
   tx_ring[tail].status = 0;
   tx_mbufs[tail] = m;
 
+  // 确保描述符内容先写入内存，再让设备看到新的 tail。
   __sync_synchronize();
   regs[E1000_TDT] = (tail + 1) % TX_RING_SIZE;
 
@@ -128,6 +133,7 @@ e1000_recv(void)
     int tail;
     struct mbuf *m;
 
+    // RDT 后面的一个描述符是驱动下一次应该检查的位置。
     acquire(&e1000_lock);
     tail = (regs[E1000_RDT] + 1) % RX_RING_SIZE;
     if((rx_ring[tail].status & E1000_RXD_STAT_DD) == 0){
@@ -138,6 +144,7 @@ e1000_recv(void)
     m = rx_mbufs[tail];
     m->len = rx_ring[tail].length;
 
+    // 取走已收到的 mbuf，同时给这个描述符补一个新的接收缓冲区。
     rx_mbufs[tail] = mbufalloc(0);
     if(rx_mbufs[tail] == 0)
       panic("e1000");
@@ -146,6 +153,7 @@ e1000_recv(void)
     regs[E1000_RDT] = tail;
 
     release(&e1000_lock);
+    // 锁外把包交给网络栈，避免处理上层协议时阻塞网卡环。
     net_rx(m);
   }
 }
