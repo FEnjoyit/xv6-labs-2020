@@ -104,6 +104,7 @@ sys_trace(void)
 
   if(argint(0, &mask) < 0)
     return -1;
+  // 把用户传入的位图保存到当前进程，fork 时会继承。
   myproc()->tracemask = mask;
   return 0;
 }
@@ -118,6 +119,7 @@ sys_sysinfo(void)
   if(argaddr(0, &addr) < 0)
     return -1;
 
+  // 汇总内核中的空闲内存和活动进程数，再拷贝回用户缓冲区。
   info.freemem = freemem();
   info.nproc = nproc();
 

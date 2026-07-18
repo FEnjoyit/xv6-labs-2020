@@ -87,6 +87,7 @@ freemem(void)
   struct run *r;
   uint64 bytes = 0;
 
+  // 遍历空闲链表统计还没有分配出去的物理页总大小。
   acquire(&kmem.lock);
   for(r = kmem.freelist; r; r = r->next)
     bytes += PGSIZE;

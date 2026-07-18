@@ -702,6 +702,7 @@ nproc(void)
   struct proc *p;
   uint64 count = 0;
 
+  // 进程表中不是 UNUSED 的槽位都算作正在使用的进程。
   for(p = proc; p < &proc[NPROC]; p++){
     acquire(&p->lock);
     if(p->state != UNUSED)

@@ -133,6 +133,7 @@ static uint64 (*syscalls[])(void) = {
 [SYS_sysinfo] sys_sysinfo,
 };
 
+// 系统调用号到名字的映射，用于 trace 输出可读的调用名。
 static char *syscallnames[] = {
 [SYS_fork]    "fork",
 [SYS_exit]    "exit",
@@ -168,6 +169,7 @@ syscall(void)
   num = p->trapframe->a7;
   if(num > 0 && num < NELEM(syscalls) && syscalls[num]) {
     p->trapframe->a0 = syscalls[num]();
+    // trace 的 mask 中对应位为 1 时，打印本次调用及返回值。
     if((p->tracemask & (1 << num)) != 0)
       printf("%d: syscall %s -> %d\n", p->pid, syscallnames[num], p->trapframe->a0);
   } else {
