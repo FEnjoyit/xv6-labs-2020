@@ -25,6 +25,7 @@
 // there should be one superblock per disk device, but we run with
 // only one device
 struct superblock sb; 
+// 记录上次分配位置，减少 bigfile 连续写入时从头扫描位图的次数。
 static uint balloc_hint;
 
 // Read the super block.
@@ -70,6 +71,7 @@ balloc(uint dev)
 
   bp = 0;
   for(int pass = 0; pass < 2; pass++){
+    // 第一轮从 hint 开始找，第二轮回绕到磁盘开头补查。
     start = pass == 0 ? balloc_hint : 0;
     end = pass == 0 ? sb.size : balloc_hint;
     for(b = (start / BPB) * BPB; b < end; b += BPB){
@@ -82,6 +84,7 @@ balloc(uint dev)
           bp->data[bi/8] |= m;  // Mark block in use.
           log_write(bp);
           brelse(bp);
+          // 下次优先从刚分配块的后面继续找。
           balloc_hint = b + bi + 1;
           bzero(dev, b + bi);
           return b + bi;
@@ -106,6 +109,7 @@ bfree(int dev, uint b)
   if((bp->data[bi/8] & m) == 0)
     panic("freeing free block");
   bp->data[bi/8] &= ~m;
+  // 释放了更靠前的块时，让后续分配有机会重新利用它。
   if(b < balloc_hint)
     balloc_hint = b;
   log_write(bp);
@@ -413,6 +417,7 @@ bmap(struct inode *ip, uint bn)
   bn -= NINDIRECT;
 
   if(bn < NDINDIRECT){
+    // 双重间接块：先定位一级索引块，再定位其中的二级数据块号。
     uint idx1 = bn / NINDIRECT;
     uint idx2 = bn % NINDIRECT;
 
@@ -469,6 +474,7 @@ itrunc(struct inode *ip)
   }
 
   if(ip->addrs[NDIRECT+1]){
+    // 释放双重间接块：先释放所有二级数据块，再释放一级索引块。
     bp = bread(ip->dev, ip->addrs[NDIRECT+1]);
     a = (uint*)bp->data;
     for(j = 0; j < NINDIRECT; j++){

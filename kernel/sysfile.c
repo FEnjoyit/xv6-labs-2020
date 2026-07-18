@@ -309,6 +309,7 @@ sys_open(void)
       return -1;
     }
     ilock(ip);
+    // 默认跟随符号链接；O_NOFOLLOW 表示直接打开链接文件本身。
     for(int depth = 0; ip->type == T_SYMLINK && (omode & O_NOFOLLOW) == 0; depth++){
       if(depth >= 10){
         iunlockput(ip);
@@ -320,6 +321,7 @@ sys_open(void)
         end_op();
         return -1;
       }
+      // 符号链接的数据区保存目标路径，读出后重新 namei 解析。
       path[MAXPATH-1] = 0;
       iunlockput(ip);
       if((ip = namei(path)) == 0){
@@ -380,6 +382,7 @@ sys_symlink(void)
   if(argstr(0, target, MAXPATH) < 0 || argstr(1, path, MAXPATH) < 0)
     return -1;
 
+  // symlink 创建一个 T_SYMLINK inode，并把目标路径写入文件内容。
   begin_op();
   if((ip = create(path, T_SYMLINK, 0, 0)) == 0){
     end_op();

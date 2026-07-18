@@ -3,4 +3,5 @@
 #define O_RDWR    0x002
 #define O_CREATE  0x200
 #define O_TRUNC   0x400
+// 打开符号链接本身，而不是继续跟随到目标文件。
 #define O_NOFOLLOW 0x800
