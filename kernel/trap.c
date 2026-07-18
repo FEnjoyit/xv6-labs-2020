@@ -66,6 +66,7 @@ usertrap(void)
 
     syscall();
   } else if(r_scause() == 15){
+    // 用户写 COW 页会触发 store page fault，这里补齐私有副本。
     if(cowalloc(p->pagetable, r_stval()) == 0)
       p->killed = 1;
   } else if((which_dev = devintr()) != 0){

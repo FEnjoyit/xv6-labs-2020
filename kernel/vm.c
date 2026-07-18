@@ -320,6 +320,7 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
     pa = PTE2PA(*pte);
     flags = PTE_FLAGS(*pte);
     if(flags & PTE_W){
+      // 可写页改成只读 COW 页，让父子进程先共享同一物理页。
       flags = (flags | PTE_COW) & ~PTE_W;
       *pte = PA2PTE(pa) | flags;
     }
@@ -342,6 +343,7 @@ cowpage(pagetable_t pagetable, uint64 va)
 {
   pte_t *pte;
 
+  // 判断虚拟地址是否指向一个用户态 COW 页。
   if(va >= MAXVA)
     return 0;
   pte = walk(pagetable, PGROUNDDOWN(va), 0);
@@ -361,12 +363,14 @@ cowalloc(pagetable_t pagetable, uint64 va)
   if(!cowpage(pagetable, va))
     return 0;
 
+  // 处理 COW 写入：独占页直接恢复可写，共享页复制一份新物理页。
   va = PGROUNDDOWN(va);
   pte = walk(pagetable, va, 0);
   pa = PTE2PA(*pte);
   flags = PTE_FLAGS(*pte);
 
   if(krefcnt((void*)pa) == 1){
+    // 只有当前进程引用该页，不必复制，去掉 COW 标记即可。
     *pte = PA2PTE(pa) | ((flags | PTE_W) & ~PTE_COW);
     sfence_vma();
     return pa;
@@ -375,6 +379,7 @@ cowalloc(pagetable_t pagetable, uint64 va)
   mem = kalloc();
   if(mem == 0)
     return 0;
+  // 多个进程共享时复制内容，并让当前进程指向新页。
   memmove(mem, (char*)pa, PGSIZE);
   *pte = PA2PTE(mem) | ((flags | PTE_W) & ~PTE_COW);
   sfence_vma();
@@ -405,6 +410,7 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
 
   while(len > 0){
     va0 = PGROUNDDOWN(dstva);
+    // 内核向用户 COW 页写数据时，也要先完成私有化。
     if(cowpage(pagetable, va0) && cowalloc(pagetable, va0) == 0)
       return -1;
     pa0 = walkaddr(pagetable, va0);

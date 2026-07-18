@@ -21,6 +21,7 @@ struct run {
 struct {
   struct spinlock lock;
   struct run *freelist;
+  // 每个物理页的引用计数，用于判断 COW 页何时真正释放。
   int refcnt[PHYSTOP / PGSIZE];
 } kmem;
 
@@ -37,6 +38,7 @@ freerange(void *pa_start, void *pa_end)
   char *p;
   p = (char*)PGROUNDUP((uint64)pa_start);
   for(; p + PGSIZE <= (char*)pa_end; p += PGSIZE){
+    // 初始置 1 后调用 kfree，统一走引用计数递减和入空闲链表流程。
     kmem.refcnt[(uint64)p / PGSIZE] = 1;
     kfree(p);
   }
@@ -48,6 +50,7 @@ krefinc(void *pa)
   if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
     panic("krefinc");
 
+  // fork 共享物理页时增加引用计数。
   acquire(&kmem.lock);
   kmem.refcnt[(uint64)pa / PGSIZE]++;
   release(&kmem.lock);
@@ -61,6 +64,7 @@ krefcnt(void *pa)
   if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
     panic("krefcnt");
 
+  // 查询引用计数时也要加锁，避免和 kfree/krefinc 并发冲突。
   acquire(&kmem.lock);
   n = kmem.refcnt[(uint64)pa / PGSIZE];
   release(&kmem.lock);
@@ -79,6 +83,7 @@ kfree(void *pa)
   if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
     panic("kfree");
 
+  // 只有最后一个引用释放时，物理页才回到空闲链表。
   acquire(&kmem.lock);
   if(kmem.refcnt[(uint64)pa / PGSIZE] < 1)
     panic("kfree ref");
@@ -112,6 +117,7 @@ kalloc(void)
   r = kmem.freelist;
   if(r){
     kmem.freelist = r->next;
+    // 新分配出去的页只有一个拥有者。
     kmem.refcnt[(uint64)r / PGSIZE] = 1;
   }
   release(&kmem.lock);
