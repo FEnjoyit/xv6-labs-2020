@@ -27,13 +27,16 @@ static void
 barrier()
 {
   pthread_mutex_lock(&bstate.barrier_mutex);
+  // 记录进入时的轮次，防止被下一轮 barrier 的唤醒误放行。
   int myround = bstate.round;
   bstate.nthread++;
   if(bstate.nthread == nthread){
+    // 最后一个到达的线程推进轮次，并唤醒本轮等待的所有线程。
     bstate.round++;
     bstate.nthread = 0;
     pthread_cond_broadcast(&bstate.barrier_cond);
   } else {
+    // 不是最后一个线程时，等待 round 发生变化。
     while(myround == bstate.round)
       pthread_cond_wait(&bstate.barrier_cond, &bstate.barrier_mutex);
   }

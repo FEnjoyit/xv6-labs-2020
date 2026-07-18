@@ -14,6 +14,7 @@ struct entry {
   struct entry *next;
 };
 struct entry *table[NBUCKET];
+// 每个哈希桶一把锁，降低多线程 put 时的锁竞争。
 pthread_mutex_t locks[NBUCKET];
 int keys[NKEYS];
 int nthread = 1;
@@ -41,6 +42,7 @@ void put(int key, int value)
 {
   int i = key % NBUCKET;
 
+  // 只锁住目标桶，允许不同桶上的插入并行执行。
   pthread_mutex_lock(&locks[i]);
 
   // is the key already present?
@@ -116,6 +118,7 @@ main(int argc, char *argv[])
   tha = malloc(sizeof(pthread_t) * nthread);
   srandom(0);
   assert(NKEYS % nthread == 0);
+  // 哈希表真正开始并发访问前初始化所有桶锁。
   for (int i = 0; i < NBUCKET; i++) {
     assert(pthread_mutex_init(&locks[i], NULL) == 0);
   }

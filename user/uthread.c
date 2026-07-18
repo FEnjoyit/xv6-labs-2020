@@ -14,6 +14,7 @@
 struct thread {
   char       stack[STACK_SIZE]; /* the thread's stack */
   int        state;             /* FREE, RUNNING, RUNNABLE */
+  /* 保存 RISC-V 调用约定中跨函数调用需要保留的寄存器。 */
   uint64     ra;
   uint64     sp;
   uint64     s0;
@@ -72,6 +73,7 @@ thread_schedule(void)
     next_thread->state = RUNNING;
     t = current_thread;
     current_thread = next_thread;
+    // 从当前线程保存区切到下一个线程保存区。
     thread_switch((uint64)&t->ra, (uint64)&next_thread->ra);
   } else
     next_thread = 0;
@@ -86,6 +88,7 @@ thread_create(void (*func)())
     if (t->state == FREE) break;
   }
   t->state = RUNNABLE;
+  // 新线程第一次被调度时从 func 开始运行，栈顶放在线程私有栈末端。
   t->ra = (uint64)func;
   t->sp = (uint64)(t->stack + STACK_SIZE);
 }

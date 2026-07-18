@@ -7,6 +7,7 @@
 
 	.globl thread_switch
 thread_switch:
+	/* a0 指向当前线程保存区，先保存当前上下文。 */
 	sd ra, 0(a0)
 	sd sp, 8(a0)
 	sd s0, 16(a0)
@@ -22,6 +23,7 @@ thread_switch:
 	sd s10, 96(a0)
 	sd s11, 104(a0)
 
+	/* a1 指向下一个线程保存区，恢复后 ret 会跳到它的 ra。 */
 	ld ra, 0(a1)
 	ld sp, 8(a1)
 	ld s0, 16(a1)
