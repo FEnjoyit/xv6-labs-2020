@@ -24,6 +24,7 @@ extern char trampoline[]; // trampoline.S
 pagetable_t
 proc_kpagetable(struct proc *p)
 {
+  // 每个进程复制一份内核直映页表，再额外映射自己的内核栈。
   pagetable_t kpagetable = kvmmake();
   if(kpagetable == 0)
     return 0;
@@ -122,6 +123,7 @@ allocproc(void)
 found:
   p->pid = allocpid();
 
+  // 分配进程时先建立专属内核页表，后续 copyin/copyinstr 会依赖它。
   if((p->kpagetable = proc_kpagetable(p)) == 0){
     freeproc(p);
     release(&p->lock);
@@ -245,6 +247,7 @@ userinit(void)
   // and data into it.
   uvminit(p->pagetable, initcode, sizeof(initcode));
   p->sz = PGSIZE;
+  // init 进程同样需要把用户页映射进自己的内核页表。
   if(uvm2k(p->pagetable, p->kpagetable, 0, p->sz) < 0)
     panic("userinit: uvm2k");
 
@@ -270,17 +273,20 @@ growproc(int n)
 
   oldsz = sz = p->sz;
   if(n > 0){
+    // 用户地址不能增长到 PLIC 以上，否则会和内核设备映射冲突。
     if(sz + n >= PLIC)
       return -1;
     if((sz = uvmalloc(p->pagetable, sz, sz + n)) == 0) {
       return -1;
     }
+    // 用户页表增长后，同步补到进程内核页表中。
     if(uvm2k(p->pagetable, p->kpagetable, oldsz, sz) < 0){
       uvmdealloc(p->pagetable, sz, oldsz);
       return -1;
     }
   } else if(n < 0){
     sz = uvmdealloc(p->pagetable, sz, sz + n);
+    // 缩小地址空间时，把对应的内核页表映射也撤掉。
     if(PGROUNDUP(sz) < PGROUNDUP(oldsz))
       uvmunmap(p->kpagetable, PGROUNDUP(sz),
                (PGROUNDUP(oldsz) - PGROUNDUP(sz)) / PGSIZE, 0);
@@ -310,6 +316,7 @@ fork(void)
     return -1;
   }
   np->sz = p->sz;
+  // fork 后子进程的内核页表也要能直接访问自己的用户页。
   if(uvm2k(np->pagetable, np->kpagetable, 0, np->sz) < 0){
     freeproc(np);
     release(&np->lock);
@@ -514,12 +521,14 @@ scheduler(void)
         // before jumping back to us.
         p->state = RUNNING;
         c->proc = p;
+        // 运行用户进程时切到该进程的内核页表。
         w_satp(MAKE_SATP(p->kpagetable));
         sfence_vma();
         swtch(&c->context, &p->context);
 
         // Process is done running for now.
         // It should have changed its p->state before coming back.
+        // 回到调度器后恢复全局内核页表。
         kvminithart();
         c->proc = 0;
 

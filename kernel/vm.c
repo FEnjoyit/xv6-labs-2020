@@ -21,12 +21,14 @@ extern char trampoline[]; // trampoline.S
 static int
 kvmmapto(pagetable_t kpgtbl, uint64 va, uint64 pa, uint64 sz, int perm)
 {
+  // 统一封装内核页表映射，便于给全局和进程私有页表复用。
   return mappages(kpgtbl, va, sz, pa, perm);
 }
 
 pagetable_t
 kvmmake()
 {
+  // 构造一份完整的内核直映页表，进程私有内核页表也从这里生成。
   pagetable_t kpgtbl = (pagetable_t) kalloc();
   if(kpgtbl == 0)
     return 0;
@@ -137,6 +139,7 @@ walkaddr(pagetable_t pagetable, uint64 va)
 static void
 vmprintwalk(pagetable_t pagetable, int depth)
 {
+  // 递归打印三级页表；非叶子 PTE 继续向下一层展开。
   for(int i = 0; i < 512; i++){
     pte_t pte = pagetable[i];
     if((pte & PTE_V) == 0)
@@ -161,6 +164,7 @@ vmprint(pagetable_t pagetable)
 static void
 kvmfreewalk(pagetable_t pagetable)
 {
+  // 只释放页表页本身，不释放这些页表映射到的物理内存。
   for(int i = 0; i < 512; i++){
     pte_t pte = pagetable[i];
     if((pte & PTE_V) && (pte & (PTE_R | PTE_W | PTE_X)) == 0)
@@ -186,6 +190,7 @@ uvm2k(pagetable_t upagetable, pagetable_t kpagetable, uint64 oldsz, uint64 newsz
   if(newsz >= PLIC)
     return -1;
 
+  // 把用户页映射进内核页表时去掉 PTE_U，供内核态直接访问。
   oldsz = PGROUNDUP(oldsz);
   for(a = oldsz; a < newsz; a += PGSIZE){
     if((pte = walk(upagetable, a, 0)) == 0)

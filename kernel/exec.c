@@ -97,6 +97,7 @@ exec(char *path, char **argv)
   if(copyout(pagetable, sp, (char *)ustack, (argc+1)*sizeof(uint64)) < 0)
     goto bad;
 
+  // 为新程序准备对应的进程内核页表，并同步映射用户地址空间。
   if((kpagetable = proc_kpagetable(p)) == 0)
     goto bad;
   if(uvm2k(pagetable, kpagetable, 0, sz) < 0)
@@ -121,11 +122,13 @@ exec(char *path, char **argv)
   p->sz = sz;
   p->trapframe->epc = elf.entry;  // initial program counter = main
   p->trapframe->sp = sp; // initial stack pointer
+  // exec 切换到新页表后，让当前 CPU 立即使用新的内核页表。
   w_satp(MAKE_SATP(p->kpagetable));
   sfence_vma();
   proc_freepagetable(oldpagetable, oldsz);
   kvmfree(oldkpagetable);
 
+  // 实验要求打印第一个用户进程的页表结构。
   if(p->pid == 1)
     vmprint(p->pagetable);
 
