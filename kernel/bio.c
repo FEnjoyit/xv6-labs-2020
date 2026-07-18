@@ -23,9 +23,11 @@
 #include "fs.h"
 #include "buf.h"
 
+// 用多个哈希桶拆分 buffer cache，减少全局锁竞争。
 #define NBUCKET 53
 
 struct {
+  // 回收空闲 buffer 时用全局锁串行化跨桶移动。
   struct spinlock evict_lock;
   struct buf buf[NBUF];
   struct {
@@ -37,12 +39,14 @@ struct {
 static uint
 bhash(uint dev, uint blockno)
 {
+  // 同一设备块号总是落到同一个桶。
   return (dev ^ blockno) % NBUCKET;
 }
 
 static void
 binsert(struct buf *head, struct buf *b)
 {
+  // 插入到桶链表头部，表示最近使用。
   b->next = head->next;
   b->prev = head;
   head->next->prev = b;
@@ -52,6 +56,7 @@ binsert(struct buf *head, struct buf *b)
 static void
 bremove(struct buf *b)
 {
+  // 从当前桶链表中摘下一个 buffer。
   b->next->prev = b->prev;
   b->prev->next = b->next;
 }
@@ -64,6 +69,7 @@ binit(void)
 
   initlock(&bcache.evict_lock, "evict");
   for(i = 0; i < NBUCKET; i++){
+    // 每个桶维护自己的双向链表和自旋锁。
     initlock(&bcache.bucket[i].lock, "bcache");
     bcache.bucket[i].head.prev = &bcache.bucket[i].head;
     bcache.bucket[i].head.next = &bcache.bucket[i].head;
@@ -84,6 +90,7 @@ bget(uint dev, uint blockno)
   struct buf *b;
   uint h = bhash(dev, blockno);
 
+  // 先只查目标桶；命中时不需要拿全局回收锁。
   acquire(&bcache.bucket[h].lock);
   for(b = bcache.bucket[h].head.next; b != &bcache.bucket[h].head; b = b->next){
     if(b->dev == dev && b->blockno == blockno){
@@ -95,8 +102,10 @@ bget(uint dev, uint blockno)
   }
   release(&bcache.bucket[h].lock);
 
+  // 未命中时需要寻找可回收 buffer，用 evict_lock 避免多个 CPU 同时搬桶。
   acquire(&bcache.evict_lock);
 
+  // 拿到回收锁后再查一次，避免等待期间其他 CPU 已经装入该块。
   acquire(&bcache.bucket[h].lock);
   for(b = bcache.bucket[h].head.next; b != &bcache.bucket[h].head; b = b->next){
     if(b->dev == dev && b->blockno == blockno){
@@ -111,6 +120,7 @@ bget(uint dev, uint blockno)
 
   for(int i = 0; i < NBUCKET; i++){
     acquire(&bcache.bucket[i].lock);
+    // 从各桶尾部找空闲 buffer，找到后移动到目标桶。
     for(b = bcache.bucket[i].head.prev; b != &bcache.bucket[i].head; b = b->prev){
       if(b->refcnt == 0){
         bremove(b);
@@ -169,6 +179,7 @@ brelse(struct buf *b)
 
   releasesleep(&b->lock);
 
+  // refcnt 只受所在桶的锁保护。
   acquire(&bcache.bucket[bhash(b->dev, b->blockno)].lock);
   b->refcnt--;
   release(&bcache.bucket[bhash(b->dev, b->blockno)].lock);

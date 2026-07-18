@@ -19,6 +19,7 @@ struct run {
 };
 
 struct {
+  // 每个 CPU 一条空闲链表，减少 kalloc/kfree 的锁争用。
   struct spinlock lock[NCPU];
   struct run *freelist[NCPU];
 } kmem;
@@ -39,6 +40,7 @@ freerange(void *pa_start, void *pa_end)
 
   p = (char*)PGROUNDUP((uint64)pa_start);
   for(; p + PGSIZE <= (char*)pa_end; p += PGSIZE){
+    // 初始化时把物理页轮流分配到各 CPU 的空闲链表。
     struct run *r = (struct run*)p;
     memset(p, 1, PGSIZE);
     acquire(&kmem.lock[cpu]);
@@ -67,6 +69,7 @@ kfree(void *pa)
 
   r = (struct run*)pa;
 
+  // 关中断后读取 cpuid，避免过程中被调度到别的 CPU。
   push_off();
   id = cpuid();
   acquire(&kmem.lock[id]);
@@ -88,12 +91,14 @@ kalloc(void)
   push_off();
   id = cpuid();
   acquire(&kmem.lock[id]);
+  // 优先从本 CPU 的空闲链表分配。
   r = kmem.freelist[id];
   if(r)
     kmem.freelist[id] = r->next;
   release(&kmem.lock[id]);
 
   if(r == 0){
+    // 本 CPU 没页时，再从其他 CPU 的空闲链表偷一个。
     for(int i = 0; i < NCPU; i++){
       if(i == id)
         continue;
